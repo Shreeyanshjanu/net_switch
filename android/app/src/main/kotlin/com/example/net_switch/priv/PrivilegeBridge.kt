@@ -5,248 +5,252 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
-import android.telephony.TelephonyManager
+import android.os.Looper
+import android.os.SystemClock
 import com.example.net_switch.BuildConfig
 import com.example.net_switch.INetworkSwitchService
 import rikka.shizuku.Shizuku
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-enum class PrivilegeMode {
-    SHIZUKU,
-    ROOT,
-    NONE
-}
+enum class PrivilegeMode { SHIZUKU, ROOT, NONE }
 
-enum class TargetNetworkMode(val id: String, val label: String) {
-    FIVE_G_PREFERRED("5g_preferred", "5G Auto"),
-    FOUR_G_PREFERRED("4g_preferred", "4G / LTE"),
-    FOUR_G_ONLY("4g_only", "4G Only"),
-    UNKNOWN("unknown", "Unknown");
+data class ShizukuState(
+    val installed: Boolean,
+    val running: Boolean,
+    val granted: Boolean,
+    val uid: Int,
+    val legacyVersion: Boolean,
+)
 
-    companion object {
-        fun fromId(id: String?): TargetNetworkMode =
-            entries.firstOrNull { it.id == id } ?: UNKNOWN
-    }
-}
-
-class PrivilegeBridge(private val context: Context) {
+/**
+ * Executes the privileged telephony commands through Shizuku (shell UID) or root.
+ *
+ * Process-wide singleton: the Activity and the TileService share one Shizuku
+ * binding. All blocking methods MUST be called off the main thread.
+ */
+class PrivilegeBridge private constructor(private val context: Context) {
 
     companion object {
-        private const val DEFAULT_ALL_WITH_NR =
-            TelephonyManager.NETWORK_TYPE_BITMASK_NR or
-            TelephonyManager.NETWORK_TYPE_BITMASK_LTE or
-            TelephonyManager.NETWORK_TYPE_BITMASK_UMTS or
-            TelephonyManager.NETWORK_TYPE_BITMASK_HSDPA or
-            TelephonyManager.NETWORK_TYPE_BITMASK_HSUPA or
-            TelephonyManager.NETWORK_TYPE_BITMASK_HSPA or
-            TelephonyManager.NETWORK_TYPE_BITMASK_HSPAP or
-            TelephonyManager.NETWORK_TYPE_BITMASK_GPRS or
-            TelephonyManager.NETWORK_TYPE_BITMASK_EDGE or
-            TelephonyManager.NETWORK_TYPE_BITMASK_GSM
+        const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+        private const val BINDER_WAIT_MS = 1_500L
+        private const val BIND_TIMEOUT_MS = 6_000L
+        private const val ROOT_NEGATIVE_TTL_MS = 60_000L
 
-        private const val DEFAULT_LTE_ONLY = TelephonyManager.NETWORK_TYPE_BITMASK_LTE
+        @Volatile
+        private var instance: PrivilegeBridge? = null
+
+        fun get(context: Context): PrivilegeBridge =
+            instance ?: synchronized(this) {
+                instance ?: PrivilegeBridge(context.applicationContext).also { instance = it }
+            }
     }
 
-    @Volatile
-    private var cachedService: INetworkSwitchService? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val userServiceArgs by lazy {
+    @Volatile private var service: INetworkSwitchService? = null
+    @Volatile private var bindLatch: CountDownLatch? = null
+    @Volatile private var rootAvailable: Boolean? = null
+    @Volatile private var rootCheckedAt = 0L
+    @Volatile private var waitedForBinder = false
+
+    private val userServiceArgs: Shizuku.UserServiceArgs by lazy {
         Shizuku.UserServiceArgs(
             ComponentName(context.packageName, NetworkSwitchUserService::class.java.name)
         )
             .daemon(false)
-            .processNameSuffix("netswitch_service")
+            .processNameSuffix("netswitch")
             .debuggable(BuildConfig.DEBUG)
             .version(BuildConfig.VERSION_CODE)
     }
 
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            if (binder != null && binder.pingBinder()) {
+                service = INetworkSwitchService.Stub.asInterface(binder)
+            }
+            bindLatch?.countDown()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            service = null
+        }
+    }
+
+    init {
+        Shizuku.addBinderDeadListener { service = null }
+    }
+
+    // ---------------------------------------------------------------- Shizuku
+
     fun isShizukuInstalled(): Boolean = try {
-        context.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
+        context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
         true
-    } catch (_: Exception) {
+    } catch (ignored: PackageManager.NameNotFoundException) {
         false
     }
 
-    fun isShizukuRunning(): Boolean = try {
+    /**
+     * ShizukuProvider receives the binder asynchronously right after process
+     * start (e.g. when SystemUI binds the tile first). Wait briefly for it.
+     */
+    private fun awaitShizukuBinder(): Boolean {
+        if (safePing()) return true
+        // The provider delivers the binder once at process start (and again whenever
+        // Shizuku starts later), so only the first call per process needs to wait.
+        if (waitedForBinder || !isShizukuInstalled()) return false
+        waitedForBinder = true
+        val deadline = SystemClock.elapsedRealtime() + BINDER_WAIT_MS
+        while (SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(100)
+            if (safePing()) return true
+        }
+        return false
+    }
+
+    private fun safePing(): Boolean = try {
         Shizuku.pingBinder()
-    } catch (_: Exception) {
+    } catch (ignored: Throwable) {
         false
     }
+
+    fun isShizukuRunning(): Boolean = safePing()
 
     fun hasShizukuPermission(): Boolean {
-        if (!isShizukuRunning()) return false
+        if (!safePing()) return false
         return try {
-            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        } catch (_: Exception) {
+            !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (ignored: Throwable) {
             false
         }
     }
 
-    fun isRootAvailable(): Boolean = try {
-        val process = ProcessBuilder("su", "-c", "id").start()
-        val out = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
-        process.waitFor() == 0 && out.contains("uid=0")
-    } catch (_: Exception) {
+    fun shizukuState(waitForBinder: Boolean = true): ShizukuState {
+        val installed = isShizukuInstalled()
+        val running = if (waitForBinder) awaitShizukuBinder() else safePing()
+        val legacy = running && runCatching { Shizuku.isPreV11() }.getOrDefault(false)
+        val granted = running && hasShizukuPermission()
+        val uid = if (running) runCatching { Shizuku.getUid() }.getOrDefault(-1) else -1
+        return ShizukuState(installed, running, granted, uid, legacy)
+    }
+
+    /** True if the user denied with "don't ask again" – must grant inside the Shizuku app. */
+    fun shizukuPermanentlyDenied(): Boolean = try {
+        safePing() && Shizuku.shouldShowRequestPermissionRationale()
+    } catch (ignored: Throwable) {
         false
     }
 
+    private fun obtainService(): INetworkSwitchService? {
+        service?.let { if (it.asBinder().pingBinder()) return it }
+        if (!hasShizukuPermission()) return null
+
+        val latch = CountDownLatch(1)
+        bindLatch = latch
+        mainHandler.post {
+            try {
+                Shizuku.bindUserService(userServiceArgs, connection)
+            } catch (ignored: Throwable) {
+                latch.countDown()
+            }
+        }
+        latch.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        return service
+    }
+
+    // ------------------------------------------------------------------- Root
+
+    fun isRootAvailable(): Boolean {
+        rootAvailable?.let { cached ->
+            if (cached) return true
+            if (SystemClock.elapsedRealtime() - rootCheckedAt < ROOT_NEGATIVE_TTL_MS) return false
+        }
+        val out = ShellRunner.run(listOf("su", "-c", "id"), timeoutMs = 10_000L)
+        val ok = out.exitCode == 0 && out.stdout.contains("uid=0")
+        rootAvailable = ok
+        rootCheckedAt = SystemClock.elapsedRealtime()
+        return ok
+    }
+
+    fun cachedRootAvailable(): Boolean = rootAvailable == true
+
+    // ------------------------------------------------------------ Public API
+
     fun activePrivilegeMode(): PrivilegeMode {
-        if (hasShizukuPermission()) return PrivilegeMode.SHIZUKU
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return PrivilegeMode.NONE
+        if (awaitShizukuBinder() && hasShizukuPermission()) return PrivilegeMode.SHIZUKU
         if (isRootAvailable()) return PrivilegeMode.ROOT
         return PrivilegeMode.NONE
     }
 
-    private fun getOrBindShizukuService(): INetworkSwitchService? {
-        cachedService?.let {
-            if (it.asBinder().isBinderAlive) return it
-        }
-        if (!hasShizukuPermission()) return null
-
-        val latch = CountDownLatch(1)
-        var bound: INetworkSwitchService? = null
-
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                bound = INetworkSwitchService.Stub.asInterface(service)
-                cachedService = bound
-                latch.countDown()
-            }
-
-            override fun onServiceDisconnected(name: ComponentName?) {
-                cachedService = null
+    private fun execGet(mode: PrivilegeMode, slotIndex: Int): ShellRunner.Output = when (mode) {
+        PrivilegeMode.SHIZUKU -> {
+            val svc = obtainService()
+                ?: return ShellRunner.Output(ShellRunner.EXIT_ERROR, "", "Could not start Shizuku service.")
+            try {
+                ShellRunner.decode(svc.getAllowedNetworkTypes(slotIndex))
+            } catch (e: Exception) {
+                service = null
+                ShellRunner.Output(ShellRunner.EXIT_ERROR, "", "Shizuku call failed: ${e.message}")
             }
         }
-
-        try {
-            Shizuku.bindUserService(userServiceArgs, connection)
-            latch.await(3, TimeUnit.SECONDS)
-        } catch (_: Exception) {
-            return null
-        }
-        return bound
+        PrivilegeMode.ROOT -> ShellRunner.run(NetworkModeLogic.asRoot(NetworkModeLogic.getCommand(slotIndex)))
+        PrivilegeMode.NONE -> ShellRunner.Output(ShellRunner.EXIT_ERROR, "", "No privileged backend.")
     }
 
-    fun readAllowedTypesString(slotIndex: Int): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        return when (activePrivilegeMode()) {
-            PrivilegeMode.SHIZUKU -> {
-                val res = getOrBindShizukuService()?.getAllowedNetworkTypes(slotIndex)
-                if (res != null && !res.startsWith("ERROR:") && res != "UNSUPPORTED_SDK") res else null
+    private fun execSet(mode: PrivilegeMode, slotIndex: Int, mask: Long): ShellRunner.Output = when (mode) {
+        PrivilegeMode.SHIZUKU -> {
+            val svc = obtainService()
+                ?: return ShellRunner.Output(ShellRunner.EXIT_ERROR, "", "Could not start Shizuku service.")
+            try {
+                ShellRunner.decode(svc.setAllowedNetworkTypes(slotIndex, NetworkModeLogic.toBinaryArg(mask)))
+            } catch (e: Exception) {
+                service = null
+                ShellRunner.Output(ShellRunner.EXIT_ERROR, "", "Shizuku call failed: ${e.message}")
             }
-            PrivilegeMode.ROOT -> runRootRead(slotIndex)
-            PrivilegeMode.NONE -> null
         }
+        PrivilegeMode.ROOT ->
+            ShellRunner.run(NetworkModeLogic.asRoot(NetworkModeLogic.setCommand(slotIndex, mask)))
+        PrivilegeMode.NONE -> ShellRunner.Output(ShellRunner.EXIT_ERROR, "", "No privileged backend.")
     }
 
-    fun readCurrentTargetMode(slotIndex: Int): TargetNetworkMode {
-        val raw = readAllowedTypesString(slotIndex) ?: return TargetNetworkMode.UNKNOWN
-        val tokens = raw.split("|").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        return when {
-            tokens.contains("NR") -> TargetNetworkMode.FIVE_G_PREFERRED
-            tokens == setOf("LTE") || tokens == setOf("LTE", "LTE_CA") -> TargetNetworkMode.FOUR_G_ONLY
-            tokens.contains("LTE") -> TargetNetworkMode.FOUR_G_PREFERRED
-            else -> TargetNetworkMode.UNKNOWN
-        }
-    }
-
-    fun switchMode(slotIndex: Int, target: TargetNetworkMode): Result<TargetNetworkMode> {
+    /** Reads the REASON_USER allowed-network-types mask for [slotIndex]. */
+    fun readAllowedMask(slotIndex: Int, mode: PrivilegeMode = activePrivilegeMode()): Result<Long> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return Result.failure(UnsupportedOperationException("Requires Android 12 (API 31+) for cmd phone bitmask API."))
+            return Result.failure(UnsupportedOperationException("Requires Android 12 (API 31) or newer."))
         }
-
-        val privilege = activePrivilegeMode()
-        if (privilege == PrivilegeMode.NONE) {
-            return Result.failure(SecurityException("No Shizuku or Root privileges available."))
+        if (mode == PrivilegeMode.NONE) {
+            return Result.failure(SecurityException("Shizuku or root is required to read the network mode."))
         }
+        val out = execGet(mode, slotIndex)
+        return NetworkModeLogic.interpretGetResult(out.exitCode, out.stdout, out.stderr)
+    }
 
-        val currentRaw = readAllowedTypesString(slotIndex)
-        val currentMask = currentRaw?.let { parsePipeNamesToBitmask(it) } ?: DEFAULT_ALL_WITH_NR
-
-        val newMask: Long = when (target) {
-            TargetNetworkMode.FIVE_G_PREFERRED -> {
-                val base = if (currentMask == DEFAULT_LTE_ONLY) DEFAULT_ALL_WITH_NR else currentMask
-                base or TelephonyManager.NETWORK_TYPE_BITMASK_NR or TelephonyManager.NETWORK_TYPE_BITMASK_LTE
-            }
-            TargetNetworkMode.FOUR_G_PREFERRED -> {
-                val base = if (currentMask == DEFAULT_LTE_ONLY) DEFAULT_ALL_WITH_NR else currentMask
-                (base and TelephonyManager.NETWORK_TYPE_BITMASK_NR.inv()) or TelephonyManager.NETWORK_TYPE_BITMASK_LTE
-            }
-            TargetNetworkMode.FOUR_G_ONLY -> DEFAULT_LTE_ONLY
-            TargetNetworkMode.UNKNOWN -> return Result.failure(IllegalArgumentException("Invalid target mode"))
+    /** Writes [mask] and verifies it by reading it back from Telephony. */
+    fun writeAllowedMask(slotIndex: Int, mask: Long, mode: PrivilegeMode = activePrivilegeMode()): Result<Long> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return Result.failure(UnsupportedOperationException("Requires Android 12 (API 31) or newer."))
         }
-
-        val binaryMask = java.lang.Long.toBinaryString(newMask)
-
-        val ok = when (privilege) {
-            PrivilegeMode.SHIZUKU ->
-                getOrBindShizukuService()?.setAllowedNetworkTypes(slotIndex, binaryMask) == true
-            PrivilegeMode.ROOT ->
-                runRootWrite(slotIndex, binaryMask)
-            PrivilegeMode.NONE -> false
+        if (mode == PrivilegeMode.NONE) {
+            return Result.failure(SecurityException("Shizuku or root is required to change the network mode."))
         }
+        val out = execSet(mode, slotIndex, mask)
+        NetworkModeLogic.interpretSetResult(out.exitCode, out.stdout, out.stderr)
+            .onFailure { return Result.failure(it) }
 
-        if (!ok) {
-            return Result.failure(IllegalStateException("Telephony service rejected bitmask update."))
-        }
-
-        val verified = readCurrentTargetMode(slotIndex)
-        return if (verified != TargetNetworkMode.UNKNOWN) {
-            Result.success(verified)
+        val readBack = readAllowedMask(slotIndex, mode).getOrElse { return Result.failure(it) }
+        // Some OEM builds normalise the stored mask; accept it if the mode matches.
+        return if (readBack == mask || NetworkModeLogic.classify(readBack) == NetworkModeLogic.classify(mask)) {
+            Result.success(readBack)
         } else {
-            Result.success(target)
+            Result.failure(
+                IllegalStateException(
+                    "Telephony reported success but now allows " +
+                        "${NetworkModeLogic.classify(readBack).label} (mask ${java.lang.Long.toBinaryString(readBack)})."
+                )
+            )
         }
-    }
-
-    private fun parsePipeNamesToBitmask(pipeNames: String): Long {
-        var mask = 0L
-        for (token in pipeNames.split("|")) {
-            mask = mask or when (token.trim()) {
-                "GPRS" -> TelephonyManager.NETWORK_TYPE_BITMASK_GPRS
-                "EDGE" -> TelephonyManager.NETWORK_TYPE_BITMASK_EDGE
-                "UMTS" -> TelephonyManager.NETWORK_TYPE_BITMASK_UMTS
-                "CDMA" -> TelephonyManager.NETWORK_TYPE_BITMASK_CDMA
-                "EVDO_0" -> TelephonyManager.NETWORK_TYPE_BITMASK_EVDO_0
-                "EVDO_A" -> TelephonyManager.NETWORK_TYPE_BITMASK_EVDO_A
-                "1xRTT" -> TelephonyManager.NETWORK_TYPE_BITMASK_1xRTT
-                "HSDPA" -> TelephonyManager.NETWORK_TYPE_BITMASK_HSDPA
-                "HSUPA" -> TelephonyManager.NETWORK_TYPE_BITMASK_HSUPA
-                "HSPA" -> TelephonyManager.NETWORK_TYPE_BITMASK_HSPA
-                "IDEN" -> TelephonyManager.NETWORK_TYPE_BITMASK_IDEN
-                "EVDO_B" -> TelephonyManager.NETWORK_TYPE_BITMASK_EVDO_B
-                "LTE" -> TelephonyManager.NETWORK_TYPE_BITMASK_LTE
-                "EHRPD" -> TelephonyManager.NETWORK_TYPE_BITMASK_EHRPD
-                "HSPA+" -> TelephonyManager.NETWORK_TYPE_BITMASK_HSPAP
-                "GSM" -> TelephonyManager.NETWORK_TYPE_BITMASK_GSM
-                "TD_SCDMA" -> TelephonyManager.NETWORK_TYPE_BITMASK_TD_SCDMA
-                "IWLAN" -> TelephonyManager.NETWORK_TYPE_BITMASK_IWLAN
-                "LTE_CA" -> @Suppress("DEPRECATION") TelephonyManager.NETWORK_TYPE_BITMASK_LTE_CA
-                "NR" -> TelephonyManager.NETWORK_TYPE_BITMASK_NR
-                else -> 0L
-            }
-        }
-        return if (mask == 0L) DEFAULT_ALL_WITH_NR else mask
-    }
-
-    private fun runRootRead(slotIndex: Int): String? = try {
-        val process = ProcessBuilder(
-            "su", "-c", "cmd phone get-allowed-network-types-for-users -s $slotIndex"
-        ).start()
-        val out = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText().trim() }
-        if (process.waitFor() == 0 && out.isNotBlank()) out else null
-    } catch (_: Exception) {
-        null
-    }
-
-    private fun runRootWrite(slotIndex: Int, binaryMask: String): Boolean = try {
-        val process = ProcessBuilder(
-            "su", "-c", "cmd phone set-allowed-network-types-for-users -s $slotIndex $binaryMask"
-        ).start()
-        process.waitFor() == 0
-    } catch (_: Exception) {
-        false
     }
 }

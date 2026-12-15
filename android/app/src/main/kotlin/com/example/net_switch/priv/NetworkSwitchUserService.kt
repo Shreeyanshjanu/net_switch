@@ -1,48 +1,42 @@
 package com.example.net_switch.priv
 
-import android.os.Build
+import android.content.Context
+import android.os.Process
 import com.example.net_switch.INetworkSwitchService
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import kotlin.system.exitProcess
 
-class NetworkSwitchUserService : INetworkSwitchService.Stub() {
+/**
+ * Shizuku UserService. Shizuku starts this class in a separate process via
+ * app_process, running as the Shizuku server's UID: 2000 (adb shell) when
+ * Shizuku was started with Wireless Debugging, or 0 when started with root.
+ *
+ * Both UIDs pass TelephonyShellCommand.checkShellUid(), so the AOSP
+ * `cmd phone *-allowed-network-types-for-users` commands are permitted.
+ * Only these two fixed commands are exposed – no arbitrary shell access.
+ */
+class NetworkSwitchUserService : INetworkSwitchService.Stub {
 
-    override fun getAllowedNetworkTypes(slotIndex: Int): String {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return "UNSUPPORTED_SDK"
-        }
-        val (exitCode, stdout, stderr) = runCommand(
-            arrayOf("cmd", "phone", "get-allowed-network-types-for-users", "-s", slotIndex.toString())
-        )
-        return if (exitCode == 0 && stdout.isNotBlank()) {
-            stdout.trim()
-        } else {
-            "ERROR:${stderr.ifBlank { "exit=$exitCode" }}"
-        }
-    }
+    constructor() : super()
 
-    override fun setAllowedNetworkTypes(slotIndex: Int, binaryBitmask: String): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-        val (exitCode, _, _) = runCommand(
-            arrayOf(
-                "cmd", "phone", "set-allowed-network-types-for-users",
-                "-s", slotIndex.toString(),
-                binaryBitmask
-            )
-        )
-        return exitCode == 0
-    }
+    /** Shizuku 13+ passes a Context when this constructor exists. */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(context: Context) : super()
 
     override fun destroy() {
         exitProcess(0)
     }
 
-    private fun runCommand(cmd: Array<String>): Triple<Int, String, String> {
-        val process = ProcessBuilder(*cmd).start()
-        val stdout = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
-        val stderr = BufferedReader(InputStreamReader(process.errorStream)).use { it.readText() }
-        val exitCode = process.waitFor()
-        return Triple(exitCode, stdout, stderr)
+    override fun getAllowedNetworkTypes(slotIndex: Int): String =
+        ShellRunner.run(NetworkModeLogic.getCommand(slotIndex)).encode()
+
+    override fun setAllowedNetworkTypes(slotIndex: Int, binaryBitmask: String): String {
+        // Validate input: binary digits only, so nothing else reaches the shell.
+        if (binaryBitmask.isEmpty() || binaryBitmask.any { it != '0' && it != '1' }) {
+            return ShellRunner.Output(ShellRunner.EXIT_ERROR, "", "Invalid bitmask").encode()
+        }
+        val mask = java.lang.Long.parseLong(binaryBitmask, 2)
+        return ShellRunner.run(NetworkModeLogic.setCommand(slotIndex, mask)).encode()
     }
+
+    override fun getUid(): Int = Process.myUid()
 }

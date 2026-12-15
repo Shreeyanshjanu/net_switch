@@ -31,6 +31,15 @@ Rebuild and check the upload certificate before submission. Increment the build 
 - Complete Data safety, content rating and testing requirements in Play Console. This release has no server or analytics. Recheck disclosures whenever dependencies or data use change.
 - Use the Play pre-launch report and internal testing before rollout.
 
+## Move an existing tile to the front over USB
+
+Add the tile first. Connect one authorized phone to a trusted Windows PC with Android platform-tools and USB debugging enabled. From this folder run one command in PowerShell.
+
+- Developer app: `.\move-tile-first.ps1`
+- GitHub preview: `.\move-tile-first.ps1 -Preview`
+
+This optional script edits the current Android user's saved Quick Settings order once. It uses the undocumented sysui_qs_tiles setting. If Android restores the old order, the script tries the English Motorola Quick Settings editor. Keep the phone unlocked and avoid touching it during setup. The editor fallback requires the tile to be visible without scrolling. Some devices keep fixed controls ahead of custom tiles. Use the Quick Settings editor to change the order again. Neither APK changes tile order on its own.
+
 ## Developer USB build only
 
 One Flutter Android app, one Quick Settings tile. No other phone app is required.

@@ -32,12 +32,8 @@ void main() {
         'manufacturer': 'motorola',
         'model': 'moto g85 5G',
         'phonePermission': true,
-        'privilegeMode': 'SHIZUKU',
+        'privilegeMode': 'USB',
         'switchingSupported': true,
-        'shizukuInstalled': true,
-        'shizukuRunning': true,
-        'shizukuGranted': true,
-        'shizukuUid': 2000,
         'currentMode': '5g_preferred',
         'rawAllowedTypes': 'GPRS|EDGE|LTE|NR',
         'allowedMask': 528387,
@@ -45,16 +41,30 @@ void main() {
         'slotIndex': 1,
         'carrierName': 'Jio',
         'sims': [
-          {'slotIndex': 0, 'subId': 1, 'carrierName': 'Airtel', 'displayName': 'A'},
-          {'slotIndex': 1, 'subId': 2, 'carrierName': 'Jio', 'displayName': 'J'},
+          {
+            'slotIndex': 0,
+            'subId': 1,
+            'carrierName': 'Airtel',
+            'displayName': 'A'
+          },
+          {
+            'slotIndex': 1,
+            'subId': 2,
+            'carrierName': 'Jio',
+            'displayName': 'J'
+          },
         ],
-        'capabilities': {'lte': 'likely', 'nr': 'supported', 'nrSource': 'connected to 5G'},
+        'capabilities': {
+          'lte': 'likely',
+          'nr': 'supported',
+          'nrSource': 'connected to 5G'
+        },
         'tileFourGMode': '4g_only',
       });
       expect(s.hasTelephony, isTrue);
       expect(s.sdkInt, 34);
       expect(s.requiresAndroid12, isFalse);
-      expect(s.privilegeLabel, 'Shizuku (ADB shell)');
+      expect(s.privilegeLabel, 'USB helper');
       expect(s.currentMode, NetworkMode.fiveGPreferred);
       expect(s.sims, hasLength(2));
       expect(s.sims[1].title, 'SIM 2 · Jio');
@@ -63,11 +73,12 @@ void main() {
       expect(s.tileFourGMode, NetworkMode.fourGOnly);
     });
 
-    test('Shizuku running as root and old Android are labelled', () {
-      final s = NetworkStatus.fromMap({'privilegeMode': 'SHIZUKU', 'shizukuUid': 0, 'sdkInt': 30});
-      expect(s.privilegeLabel, 'Shizuku (root)');
+    test('Root and old Android are labelled', () {
+      final s = NetworkStatus.fromMap({'privilegeMode': 'ROOT', 'sdkInt': 30});
+      expect(s.privilegeLabel, 'Root (su)');
       expect(s.requiresAndroid12, isTrue);
-      expect(NetworkStatus.fromMap({'privilegeMode': 'ROOT'}).privilegeLabel, 'Root (su)');
+      expect(NetworkStatus.fromMap({'privilegeMode': 'ROOT'}).privilegeLabel,
+          'Root (su)');
     });
 
     test('tileFourGMode only accepts LTE modes', () {
@@ -84,7 +95,8 @@ void main() {
     });
 
     test('success and failure', () {
-      final ok = SwitchResult.fromMap({'success': true, 'mode': '4g_preferred'});
+      final ok =
+          SwitchResult.fromMap({'success': true, 'mode': '4g_preferred'});
       expect(ok.success, isTrue);
       expect(ok.mode, NetworkMode.fourGPreferred);
       final bad = SwitchResult.fromMap({'success': false, 'error': 'nope'});

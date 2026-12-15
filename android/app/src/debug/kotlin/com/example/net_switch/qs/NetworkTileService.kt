@@ -66,13 +66,17 @@ class NetworkTileService : TileService() {
         scope.launch {
             val privilege = withContext(Dispatchers.IO) { controller.bridge.activePrivilegeMode() }
             if (privilege == PrivilegeMode.NONE || controller.unsupportedReason(privilege) != null) {
-                openApp()
+                openSettings()
                 return@launch
             }
 
             switching = true
             try {
                 val current = withContext(Dispatchers.IO) { controller.readModeState().mode }
+                if (current == TargetNetworkMode.UNKNOWN) {
+                    openSettings()
+                    return@launch
+                }
                 val next = NetworkModeLogic.nextTileMode(current, controller.getTileFourGMode())
                 render(Tile.STATE_ACTIVE, "Switching…", next.label, next == TargetNetworkMode.FIVE_G_PREFERRED)
 
@@ -89,8 +93,10 @@ class NetworkTileService : TileService() {
         }
     }
 
-    private fun openApp() {
-        val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    private fun openSettings() {
+        val intent = Intent(android.provider.Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
+        if (intent.resolveActivity(packageManager) == null) intent.setClass(this, MainActivity::class.java)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val pi = PendingIntent.getActivity(
                 this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -107,7 +113,7 @@ class NetworkTileService : TileService() {
         refreshJob = scope.launch {
             val reason = withContext(Dispatchers.IO) { controller.unsupportedReason() }
             if (reason != null) {
-                val sub = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) "Android 12+ needed" else "Tap to set up"
+                val sub = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) "Android 12+ needed" else "Mobile network settings"
                 render(Tile.STATE_INACTIVE, "4G / 5G", sub, false)
                 return@launch
             }

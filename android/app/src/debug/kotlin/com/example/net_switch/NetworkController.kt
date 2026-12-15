@@ -36,7 +36,7 @@ class NetworkController private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val switchLock = Any()
 
-    val bridge: PrivilegeBridge = PrivilegeBridge.get(context)
+    val bridge: PrivilegeBridge = PrivilegeBridge(context)
     val monitor: TelephonyMonitor = TelephonyMonitor(context)
 
     // ------------------------------------------------------------- Settings
@@ -102,14 +102,12 @@ class NetworkController private constructor(private val context: Context) {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ->
             "Switching needs Android 12 or newer (allowed-network-types API). Use system settings instead."
         privilege == PrivilegeMode.NONE ->
-            "Android blocks normal apps from changing the network mode (MODIFY_PHONE_STATE is a " +
-                "system-only permission). Start Shizuku and authorize this app, or grant root."
+            "Choose Preferred network type in Android settings. For one-tap switching, start the USB helper."
         else -> null
     }
 
     fun getStatusSnapshot(): Map<String, Any?> {
         val slot = getSelectedSlot()
-        val shizuku = bridge.shizukuState()
         val state = readModeState(slot)
         val sims = monitor.activeSims()
         val live = monitor.liveNetworkLabel(slot)
@@ -126,13 +124,6 @@ class NetworkController private constructor(private val context: Context) {
             "switchingSupported" to (state.privilege != PrivilegeMode.NONE &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && monitor.hasTelephonyFeature()),
             "unsupportedReason" to unsupportedReason(state.privilege),
-            "shizukuInstalled" to shizuku.installed,
-            "shizukuRunning" to shizuku.running,
-            "shizukuGranted" to shizuku.granted,
-            "shizukuUid" to shizuku.uid,
-            "shizukuLegacy" to shizuku.legacyVersion,
-            "shizukuPermanentlyDenied" to (shizuku.running && !shizuku.granted && bridge.shizukuPermanentlyDenied()),
-            "rootAvailable" to bridge.cachedRootAvailable(),
             "currentMode" to state.mode.id,
             "currentModeLabel" to state.mode.label,
             "allowedMask" to state.mask,
@@ -160,8 +151,9 @@ class NetworkController private constructor(private val context: Context) {
 
         val slot = getSelectedSlot()
         val privilege = bridge.activePrivilegeMode()
-        val current = bridge.readAllowedMask(slot, privilege).getOrNull()
-        current?.let { rememberLegacyBits(slot, it) }
+        val current = bridge.readAllowedMask(slot, privilege).getOrElse { return Result.failure(it) }
+        if (current == 0L) return Result.failure(IllegalStateException("Cannot read SIM preference."))
+        rememberLegacyBits(slot, current)
 
         val newMask = NetworkModeLogic.computeMask(current, target, rememberedLegacyBits(slot))
         val result = bridge.writeAllowedMask(slot, newMask, privilege)

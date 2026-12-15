@@ -41,7 +41,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Re-check after the user returns from Shizuku / Settings / the shade.
     if (state == AppLifecycleState.resumed) _refresh();
   }
 
@@ -82,7 +81,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(() => _error = res.error ?? 'Unable to switch network mode.');
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Network mode set to ${(res.mode ?? mode).label}')),
+        SnackBar(
+            content: Text('Network mode set to ${(res.mode ?? mode).label}')),
       );
     }
     await _refresh();
@@ -138,7 +138,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         title: const Text('Add the tile manually'),
         content: const Text(_manualTileSteps),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
         ],
       ),
     );
@@ -148,7 +149,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('4G / 5G Switch'),
+        title: const Text('4G/5G Switch Quick Tile'),
         actions: [
           IconButton(
             tooltip: 'Refresh',
@@ -164,18 +165,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  if (_error != null) _ErrorBanner(
-                    message: _error!,
-                    onClose: () => setState(() => _error = null),
-                  ),
+                  if (_error != null)
+                    _ErrorBanner(
+                      message: _error!,
+                      onClose: () => setState(() => _error = null),
+                    ),
                   _buildStatusCard(context),
                   const SizedBox(height: 12),
                   _buildModeCard(context),
                   const SizedBox(height: 12),
+                  FilledButton.icon(
+                      onPressed: _addTile,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add tile to Quick Settings')),
+                  const SizedBox(height: 12),
                   _buildCompatibilityCard(context),
                   const SizedBox(height: 12),
-                  _buildTileCard(context),
-                  const SizedBox(height: 12),
+                  if (_status.switchingSupported)
+                    _advanced(_status, !_switching),
                   _buildGuideCard(context),
                 ],
               ),
@@ -196,31 +203,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           children: [
             Text('Live connection', style: theme.textTheme.labelLarge),
             const SizedBox(height: 4),
-            Row(
+            Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: Text(
-                    _liveOverride ?? s.liveNetwork,
-                    key: const Key('liveNetwork'),
-                    style: theme.textTheme.headlineMedium,
+                Text(
+                  _liveOverride ?? s.liveNetwork,
+                  key: const Key('liveNetwork'),
+                  style: theme.textTheme.headlineMedium,
+                ),
+                if (s.switchingSupported)
+                  Chip(
+                    key: const Key('currentModeChip'),
+                    label: Text(s.currentMode.label),
                   ),
-                ),
-                Chip(
-                  key: const Key('currentModeChip'),
-                  label: Text(s.currentMode.label),
-                ),
               ],
             ),
             const Divider(height: 24),
-            Text('Carrier: ${s.carrierName} · SIM ${s.slotIndex + 1}'),
-            if (s.rawAllowedTypes != null && s.rawAllowedTypes!.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  'Allowed (user): ${s.rawAllowedTypes}',
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
+            if (s.phonePermission)
+              Text('Carrier: ${s.carrierName} · SIM ${s.slotIndex + 1}'),
             if (s.readError != null && s.switchingSupported)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -265,64 +266,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text('Preferred network mode',
-                      style: theme.textTheme.titleMedium),
-                ),
-                if (_switching)
-                  const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+            if (s.switchingSupported) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Preferred network mode',
+                        style: theme.textTheme.titleMedium),
                   ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            _ModeOption(
-              key: const Key('mode_5g_preferred'),
-              title: '5G Auto (recommended)',
-              subtitle: '5G NR + 4G LTE + 3G/2G fallback',
-              selected: s.currentMode == NetworkMode.fiveGPreferred,
-              enabled: enabled && s.nrSupport != 'unsupported',
-              onTap: () => _switchMode(NetworkMode.fiveGPreferred),
-            ),
-            _ModeOption(
-              key: const Key('mode_4g_preferred'),
-              title: '4G / LTE preferred',
-              subtitle: 'Turns 5G off, keeps 3G/2G fallback for calls',
-              selected: s.currentMode == NetworkMode.fourGPreferred,
-              enabled: enabled,
-              onTap: () => _switchMode(NetworkMode.fourGPreferred),
-            ),
-            _ModeOption(
-              key: const Key('mode_4g_only'),
-              title: '4G / LTE only',
-              subtitle: 'LTE only, no fallback (needs VoLTE for calls)',
-              selected: s.currentMode == NetworkMode.fourGOnly,
-              enabled: enabled,
-              onTap: () => _switchMode(NetworkMode.fourGOnly),
-            ),
+                  if (_switching)
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _ModeOption(
+                key: const Key('mode_5g_preferred'),
+                title: 'Prefer 5G',
+                subtitle: 'Use 5G when available',
+                selected: s.currentMode == NetworkMode.fiveGPreferred,
+                enabled: enabled && s.nrSupport != 'unsupported',
+                onTap: () => _switchMode(NetworkMode.fiveGPreferred),
+              ),
+              _ModeOption(
+                key: const Key('mode_4g_preferred'),
+                title: '4G / LTE preferred',
+                subtitle: 'Turn off 5G and keep call fallback',
+                selected: s.currentMode == NetworkMode.fourGPreferred,
+                enabled: enabled,
+                onTap: () => _switchMode(NetworkMode.fourGPreferred),
+              ),
+            ],
             if (!s.switchingSupported) ...[
               const SizedBox(height: 8),
               Container(
                 key: const Key('unsupportedReason'),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.errorContainer,
+                  color: theme.colorScheme.secondaryContainer,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  s.unsupportedReason ?? 'Switching is unavailable on this device.',
-                  style: TextStyle(color: theme.colorScheme.onErrorContainer),
+                  s.unsupportedReason ??
+                      'Switching is unavailable on this device.',
+                  style:
+                      TextStyle(color: theme.colorScheme.onSecondaryContainer),
                 ),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: () async {
                   final ok = await _service.openMobileNetworkSettings();
-                  if (!ok && mounted) _snack('Could not open network settings.');
+                  if (!ok && mounted) {
+                    _snack('Could not open network settings.');
+                  }
                 },
                 icon: const Icon(Icons.settings),
                 label: const Text('Open system network settings'),
@@ -337,30 +336,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildCompatibilityCard(BuildContext context) {
     final theme = Theme.of(context);
     final s = _status;
-    final device = [s.manufacturer, s.model].where((e) => e.isNotEmpty).join(' ');
+    final device =
+        [s.manufacturer, s.model].where((e) => e.isNotEmpty).join(' ');
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Device compatibility', style: theme.textTheme.titleMedium),
+            Text(
+                s.switchingSupported
+                    ? 'One-tap switching enabled'
+                    : 'Settings shortcut',
+                style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
-            if (device.isNotEmpty) _InfoRow('Device', device),
-            _InfoRow('Android', '${s.androidRelease} (API ${s.sdkInt})'),
-            _InfoRow('Cellular radio', s.hasTelephony ? 'Present' : 'Not present'),
-            _InfoRow('4G / LTE', _supportText(s.lteSupport)),
-            _InfoRow('5G NR', _supportText(s.nrSupport)),
-            if (s.nrSource.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text('5G detection: ${s.nrSource}',
-                    style: theme.textTheme.bodySmall),
-              ),
-            _InfoRow('Phone permission', s.phonePermission ? 'Granted' : 'Not granted'),
-            _InfoRow('Shizuku', _shizukuText(s)),
-            _InfoRow('Privilege backend', s.privilegeLabel),
-            _InfoRow('Switching', s.switchingSupported ? 'Available' : 'Unavailable'),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -374,32 +363,36 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     },
                     child: const Text('Grant phone permission'),
                   ),
-                if (!s.shizukuRunning)
-                  FilledButton.tonal(
-                    onPressed: () async {
-                      final ok = await _service.openShizukuApp();
-                      if (!ok && mounted) {
-                        _snack('Install Shizuku, then start it with Wireless debugging.');
-                      }
-                    },
-                    child: Text(s.shizukuInstalled ? 'Open Shizuku' : 'Get Shizuku'),
+              ],
+            ),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Device details'),
+              children: [
+                if (device.isNotEmpty) _InfoRow('Device', device),
+                _InfoRow('Android', '${s.androidRelease} (API ${s.sdkInt})'),
+                _InfoRow('Cellular radio',
+                    s.hasTelephony ? 'Present' : 'Not present'),
+                _InfoRow('4G / LTE', _supportText(s.lteSupport)),
+                _InfoRow('5G NR', _supportText(s.nrSupport)),
+                if (s.nrSource.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text('5G detection: ${s.nrSource}',
+                        style: theme.textTheme.bodySmall),
                   ),
-                if (s.shizukuRunning && !s.shizukuGranted)
-                  FilledButton(
-                    onPressed: () async {
-                      if (s.shizukuPermanentlyDenied) {
-                        _snack('Permission was denied. Allow this app inside the Shizuku app.');
-                        await _service.openShizukuApp();
-                        return;
-                      }
-                      try {
-                        await _service.requestShizukuPermission();
-                      } catch (e) {
-                        if (mounted) setState(() => _error = '$e');
-                      }
-                      await _refresh();
-                    },
-                    child: const Text('Authorize Shizuku'),
+                _InfoRow('Phone permission',
+                    s.phonePermission ? 'Granted' : 'Not granted'),
+                _InfoRow('Privilege backend', s.privilegeLabel),
+                _InfoRow('Switching',
+                    s.switchingSupported ? 'Available' : 'Unavailable'),
+                if (s.rawAllowedTypes != null && s.rawAllowedTypes!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Allowed (user): ${s.rawAllowedTypes}',
+                      style: theme.textTheme.bodySmall,
+                    ),
                   ),
               ],
             ),
@@ -409,59 +402,48 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildTileCard(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Quick Settings tile', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 8),
-            const Text('Tapping the tile toggles between 5G Auto and:'),
-            const SizedBox(height: 8),
-            SegmentedButton<NetworkMode>(
-              key: const Key('tileModeSelector'),
-              segments: const [
-                ButtonSegment(
-                  value: NetworkMode.fourGPreferred,
-                  label: Text('LTE preferred'),
-                ),
-                ButtonSegment(
-                  value: NetworkMode.fourGOnly,
-                  label: Text('LTE only'),
-                ),
-              ],
-              selected: {_status.tileFourGMode},
-              onSelectionChanged: (sel) async {
-                await _service.setTileFourGMode(sel.first);
-                await _refresh();
-              },
-            ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: _addTile,
-              icon: const Icon(Icons.add),
-              label: const Text('Add tile to Quick Settings'),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _status.sdkInt >= 33
-                  ? 'Android 13+ shows a one-tap "Add tile" prompt.'
-                  : _manualTileSteps,
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
+  Widget _advanced(NetworkStatus s, bool enabled) => ExpansionTile(
+        title: const Text('Advanced options'),
+        children: [
+          _ModeOption(
+            key: const Key('mode_4g_only'),
+            title: '4G / LTE only',
+            subtitle: 'LTE only, no fallback (needs VoLTE for calls)',
+            selected: s.currentMode == NetworkMode.fourGOnly,
+            enabled: enabled,
+            onTap: () => _switchMode(NetworkMode.fourGOnly),
+          ),
+          const Text('Tapping the tile toggles between 5G Auto and:'),
+          const SizedBox(height: 8),
+          SegmentedButton<NetworkMode>(
+            key: const Key('tileModeSelector'),
+            segments: const [
+              ButtonSegment(
+                value: NetworkMode.fourGPreferred,
+                label: Text('LTE preferred'),
+              ),
+              ButtonSegment(
+                value: NetworkMode.fourGOnly,
+                label: Text('LTE only'),
+              ),
+            ],
+            selected: {_status.tileFourGMode},
+            onSelectionChanged: (sel) async {
+              if (sel.first == NetworkMode.fourGOnly &&
+                  !await _confirmLteOnly()) {
+                return;
+              }
+              await _service.setTileFourGMode(sel.first);
+              await _refresh();
+            },
+          ),
+          const SizedBox(height: 12),
+        ],
+      );
   Widget _buildGuideCard(BuildContext context) {
     return const Card(
       child: ExpansionTile(
-        title: Text('Why Shizuku or root is required'),
+        title: Text('How to enable one-tap switching'),
         childrenPadding: EdgeInsets.fromLTRB(16, 0, 16, 16),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [Text(_setupGuide)],
@@ -481,40 +463,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return 'Unknown';
     }
   }
-
-  static String _shizukuText(NetworkStatus s) {
-    if (!s.shizukuInstalled && !s.shizukuRunning) return 'Not installed';
-    if (!s.shizukuRunning) return 'Installed, not running';
-    if (s.shizukuLegacy) return 'Running (update required)';
-    if (!s.shizukuGranted) return 'Running, not authorized';
-    return 'Authorized';
-  }
 }
 
-const _manualTileSteps =
-    '1. Swipe down twice from the top of the screen.\n'
+const _manualTileSteps = '1. Swipe down twice from the top of the screen.\n'
     '2. Tap the edit (pencil) icon.\n'
     '3. Drag the "4G / 5G" tile into your active tiles.';
 
 const _setupGuide =
-    'Android only lets system apps, carrier-privileged apps, the ADB shell and '
-    'root change the preferred network type (MODIFY_PHONE_STATE). This app '
-    'never fakes a toggle: it runs Android\'s own '
-    '"cmd phone set-allowed-network-types-for-users" through Shizuku (which '
-    'runs as the ADB shell user) or root, then reads the value back.\n\n'
-    'Shizuku setup (no root):\n'
-    '1. Install Shizuku from Google Play.\n'
-    '2. Settings › About phone › tap Build number 7 times.\n'
-    '3. Developer options › enable Wireless debugging (connect to Wi-Fi).\n'
-    '4. Open Shizuku › Start via Wireless debugging › Pairing, then enter the code.\n'
-    '5. Come back here and tap "Authorize Shizuku".\n\n'
-    'Shizuku must be started again after every reboot.\n'
-    'Xiaomi/POCO: also enable "USB debugging (Security settings)". '
-    'OPPO/OnePlus/Realme: enable "Disable permission monitoring".\n\n'
-    'Carrier-locked phones may force their own allowed network types; the '
-    'modem uses the intersection of user and carrier settings.';
-
-// ------------------------------------------------------------------ widgets
+    'Connect to a trusted PC with USB debugging enabled. Run start-helper.ps1 from the project folder. Repeat after restarting the phone or updating the app. Without the helper, the tile opens mobile network settings.';
 
 class _ModeOption extends StatelessWidget {
   const _ModeOption({

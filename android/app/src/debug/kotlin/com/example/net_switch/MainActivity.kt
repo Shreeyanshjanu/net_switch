@@ -7,10 +7,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import com.example.net_switch.priv.PrivilegeBridge
 import com.example.net_switch.priv.TargetNetworkMode
 import com.example.net_switch.qs.NetworkTileService
 import io.flutter.embedding.android.FlutterActivity
@@ -24,7 +22,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import rikka.shizuku.Shizuku
 
 class MainActivity : FlutterActivity() {
 
@@ -32,29 +29,16 @@ class MainActivity : FlutterActivity() {
         private const val METHOD_CHANNEL = "com.example.net_switch/methods"
         private const val EVENT_CHANNEL = "com.example.net_switch/events"
         private const val REQ_PHONE = 1001
-        private const val REQ_SHIZUKU = 1002
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var controller: NetworkController
     private var pendingPhoneResult: MethodChannel.Result? = null
-    private var pendingShizukuResult: MethodChannel.Result? = null
     private var eventSink: EventChannel.EventSink? = null
-
-    private val shizukuPermissionListener =
-        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-            if (requestCode == REQ_SHIZUKU) {
-                runOnUiThread {
-                    pendingShizukuResult?.success(grantResult == PackageManager.PERMISSION_GRANTED)
-                    pendingShizukuResult = null
-                }
-            }
-        }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         controller = NetworkController.get(applicationContext)
-        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler { call, result -> handleMethod(call, result) }
@@ -126,20 +110,6 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-            "requestShizukuPermission" -> {
-                val bridge = controller.bridge
-                when {
-                    !bridge.isShizukuRunning() -> result.success(false)
-                    bridge.hasShizukuPermission() -> result.success(true)
-                    Shizuku.isPreV11() -> result.error("SHIZUKU_OLD", "Shizuku is too old; update it.", null)
-                    else -> {
-                        pendingShizukuResult?.success(false)
-                        pendingShizukuResult = result
-                        Shizuku.requestPermission(REQ_SHIZUKU)
-                    }
-                }
-            }
-
             "requestAddTile" -> requestAddTile(result)
 
             "openMobileNetworkSettings" -> result.success(
@@ -147,16 +117,6 @@ class MainActivity : FlutterActivity() {
                     tryStart(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)) ||
                     tryStart(Intent(Settings.ACTION_WIRELESS_SETTINGS))
             )
-
-            "openShizukuApp" -> {
-                val launch = packageManager.getLaunchIntentForPackage(PrivilegeBridge.SHIZUKU_PACKAGE)
-                result.success(
-                    if (launch != null) tryStart(launch)
-                    else tryStart(Intent(Intent.ACTION_VIEW,
-                        Uri.parse("market://details?id=${PrivilegeBridge.SHIZUKU_PACKAGE}"))) ||
-                        tryStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
-                )
-            }
 
             else -> result.notImplemented()
         }
@@ -213,7 +173,6 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
         if (::controller.isInitialized) controller.monitor.stopListening()
         scope.cancel()
         super.onDestroy()

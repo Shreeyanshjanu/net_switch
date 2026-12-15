@@ -11,7 +11,7 @@ import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
-import com.example.net_switch.priv.NetworkBits
+
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -229,7 +229,7 @@ class TelephonyMonitor(private val context: Context) {
         val nr: String
         val nrSource: String
         when {
-            modemMask != null && (modemMask and NetworkBits.NR) != 0L -> {
+            modemMask != null && (modemMask and (1L shl (TelephonyManager.NETWORK_TYPE_NR - 1))) != 0L -> {
                 nr = "supported"; nrSource = "modem radio family"
             }
             modemMask != null -> {
@@ -247,7 +247,7 @@ class TelephonyMonitor(private val context: Context) {
         }
 
         val lte = when {
-            modemMask != null -> if ((modemMask and NetworkBits.LTE) != 0L) "supported" else "unsupported"
+            modemMask != null -> if ((modemMask and (1L shl (TelephonyManager.NETWORK_TYPE_LTE - 1))) != 0L) "supported" else "unsupported"
             !hasTelephonyFeature() -> "unsupported"
             else -> "likely"
         }

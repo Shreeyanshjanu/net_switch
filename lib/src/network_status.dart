@@ -50,12 +50,6 @@ class NetworkStatus {
     this.privilegeMode = 'NONE',
     this.switchingSupported = false,
     this.unsupportedReason,
-    this.shizukuInstalled = false,
-    this.shizukuRunning = false,
-    this.shizukuGranted = false,
-    this.shizukuUid = -1,
-    this.shizukuLegacy = false,
-    this.shizukuPermanentlyDenied = false,
     this.rootAvailable = false,
     this.currentMode = NetworkMode.unknown,
     this.rawAllowedTypes,
@@ -79,12 +73,6 @@ class NetworkStatus {
   final String privilegeMode;
   final bool switchingSupported;
   final String? unsupportedReason;
-  final bool shizukuInstalled;
-  final bool shizukuRunning;
-  final bool shizukuGranted;
-  final int shizukuUid;
-  final bool shizukuLegacy;
-  final bool shizukuPermanentlyDenied;
   final bool rootAvailable;
   final NetworkMode currentMode;
   final String? rawAllowedTypes;
@@ -102,8 +90,8 @@ class NetworkStatus {
 
   String get privilegeLabel {
     switch (privilegeMode) {
-      case 'SHIZUKU':
-        return shizukuUid == 0 ? 'Shizuku (root)' : 'Shizuku (ADB shell)';
+      case 'USB':
+        return 'USB helper';
       case 'ROOT':
         return 'Root (su)';
       default:
@@ -124,12 +112,6 @@ class NetworkStatus {
       privilegeMode: (map['privilegeMode'] as String?) ?? 'NONE',
       switchingSupported: map['switchingSupported'] == true,
       unsupportedReason: map['unsupportedReason'] as String?,
-      shizukuInstalled: map['shizukuInstalled'] == true,
-      shizukuRunning: map['shizukuRunning'] == true,
-      shizukuGranted: map['shizukuGranted'] == true,
-      shizukuUid: (map['shizukuUid'] as num?)?.toInt() ?? -1,
-      shizukuLegacy: map['shizukuLegacy'] == true,
-      shizukuPermanentlyDenied: map['shizukuPermanentlyDenied'] == true,
       rootAvailable: map['rootAvailable'] == true,
       currentMode: NetworkMode.fromId(map['currentMode'] as String?),
       rawAllowedTypes: map['rawAllowedTypes'] as String?,
@@ -161,11 +143,14 @@ class SwitchResult {
 
   factory SwitchResult.fromMap(Map<dynamic, dynamic>? map) {
     if (map == null) {
-      return const SwitchResult(success: false, error: 'No response from native layer.');
+      return const SwitchResult(
+          success: false, error: 'No response from native layer.');
     }
     return SwitchResult(
       success: map['success'] == true,
-      mode: map['mode'] == null ? null : NetworkMode.fromId(map['mode'] as String?),
+      mode: map['mode'] == null
+          ? null
+          : NetworkMode.fromId(map['mode'] as String?),
       error: map['error'] as String?,
     );
   }

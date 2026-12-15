@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'src/store_screen.dart';
 import 'package:flutter/material.dart';
 
 import 'src/home_screen.dart';
@@ -13,7 +15,7 @@ class NetworkSwitcherApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '4G / 5G Switch',
+      title: '4G/5G Switch Quick Tile',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -25,7 +27,7 @@ class NetworkSwitcherApp extends StatelessWidget {
         colorSchemeSeed: Colors.indigo,
         brightness: Brightness.dark,
       ),
-      home: home ?? const HomeScreen(),
+      home: home ?? (kDebugMode ? const HomeScreen() : const StoreScreen()),
     );
   }
 }

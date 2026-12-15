@@ -39,7 +39,8 @@ class NetworkPlatformService {
     }
   }
 
-  Future<void> setSlot(int slot) => _methods.invokeMethod('setSlot', {'slot': slot});
+  Future<void> setSlot(int slot) =>
+      _methods.invokeMethod('setSlot', {'slot': slot});
 
   Future<void> setTileFourGMode(NetworkMode mode) =>
       _methods.invokeMethod('setTileFourGMode', {'mode': mode.id});
@@ -47,17 +48,12 @@ class NetworkPlatformService {
   Future<bool> requestPhonePermission() async =>
       await _methods.invokeMethod<bool>('requestPhonePermission') ?? false;
 
-  Future<bool> requestShizukuPermission() async =>
-      await _methods.invokeMethod<bool>('requestShizukuPermission') ?? false;
-
   Future<int> requestAddTile() async =>
-      await _methods.invokeMethod<int>('requestAddTile') ?? tileManualAddRequired;
+      await _methods.invokeMethod<int>('requestAddTile') ??
+      tileManualAddRequired;
 
   Future<bool> openMobileNetworkSettings() async =>
       await _methods.invokeMethod<bool>('openMobileNetworkSettings') ?? false;
-
-  Future<bool> openShizukuApp() async =>
-      await _methods.invokeMethod<bool>('openShizukuApp') ?? false;
 
   /// Live network label updates (e.g. "5G (NSA)", "4G LTE+").
   Stream<String> liveNetworkStream() =>

@@ -1,24 +1,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Runtime (dangerous) permission: SIM list, data network type, display info, carrier config. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-
-    <!--
-      NOT requested on purpose: MODIFY_PHONE_STATE and READ_PRIVILEGED_PHONE_STATE are
-      signature|privileged. They cannot be granted to a Play/sideloaded app (not even with
-      `adb shell pm grant`). Switching is performed through Shizuku (shell UID) or root,
-      which run AOSP's `cmd phone set-allowed-network-types-for-users`.
-    -->
-
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <queries>
-        <package android:name="moe.shizuku.privileged.api" />
+        <intent><action android:name="android.settings.NETWORK_OPERATOR_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.DATA_ROAMING_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.WIRELESS_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.SETTINGS" /></intent>
     </queries>
 
     <application
+        android:allowBackup="false"
         android:label="@string/app_name"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@drawable/network_launcher">
 
         <activity
             android:name=".MainActivity"
@@ -42,17 +37,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Shizuku binder provider (required by the Shizuku API library). -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:multiprocess="false"
-            android:enabled="true"
-            android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
-
-        <!-- Quick Settings tile. Not an ACTIVE_TILE, so SystemUI calls onStartListening()
-             every time the shade opens and the label always shows the real current mode. -->
         <service
             android:name=".qs.NetworkTileService"
             android:exported="true"
@@ -65,9 +49,7 @@
             <meta-data
                 android:name="android.service.quicksettings.TILE_CATEGORY"
                 android:value="android.service.quicksettings.CATEGORY_CONNECTIVITY" />
-            <meta-data
-                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
-                android:value="true" />
+
         </service>
 
         <meta-data

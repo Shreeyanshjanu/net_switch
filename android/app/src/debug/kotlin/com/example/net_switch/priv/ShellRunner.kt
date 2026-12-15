@@ -5,13 +5,12 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Runs a process with a timeout and captures stdout/stderr on separate threads
- * (prevents pipe-buffer deadlocks). Used both in the app process (root path)
- * and inside the Shizuku UserService process (shell UID 2000).
+ * (prevents pipe-buffer deadlocks). Used by the USB helper.
  */
 object ShellRunner {
 
     data class Output(val exitCode: Int, val stdout: String, val stderr: String) {
-        /** Compact encoding for passing over AIDL as a single String. */
+        /** Compact encoding for passing over the local socket as a single String. */
         fun encode(): String = "$exitCode$SEP$stdout$SEP$stderr"
     }
 
